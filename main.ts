@@ -1,7 +1,7 @@
 // Cash-heavy dip-bounce bot for hourly Solana bars (agent-fun/bars-replay/v1).
 //
 // Regime baked in at build time (the bot itself is price-only and offline:
-// no fetch/http, no clock, no randomness, no environment reads): extreme
+// no network, no clock, no randomness, no environment reads): extreme
 // fear, a squeeze rebound off washed-out levels, options expiry and thin
 // holiday liquidity. That tape punishes sitting fully invested (the
 // buy-and-hold bar) and chasing green candles, but it does produce sharp
