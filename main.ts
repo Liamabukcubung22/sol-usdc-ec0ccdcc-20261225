@@ -6,7 +6,7 @@
 // holiday liquidity. That tape punishes sitting fully invested (the
 // buy-and-hold bar) and chasing green candles, but it does produce sharp
 // bounces after real dips. So this bot mostly holds cash, buys only a
-// confirmed bounce after a 7-35% dip from the trailing 24h peak, caps
+// confirmed bounce after an 8.5-35% dip from the trailing 24h peak, caps
 // total exposure by how deep the broad dip is, and exits mechanically.
 //
 // Harness facts it is built around: $10,000 paper USDC, 7 symbols, 1h bars,
@@ -17,17 +17,28 @@
 
 import { runBars, type BarsState, type OrderInput } from './vendor/makefun-bars.ts';
 
-// --- strategy parameters (varied only where the dev grade + 2x-fee grade improved)
-const DIP_MIN = 0.07; // at least 7% below the trailing 24h peak
+// --- strategy parameters. Starting point was the proven family (dip 7-35%,
+// bounce >= 0.3%, mom6 > -2%, close > 0.995*SMA12, slice 23.5%, max 4,
+// caps 30/55/85, TP +8 / SL -3 / trail 3.5 after +3, timeout 18). Three
+// parameters were varied, each only because the dev grade AND the 2x-fee
+// grade improved and rolling 72h windows / synthetic regimes did not
+// degrade: dip floor 7% -> 8.5% (shallower dips were noise), SMA12 floor
+// 0.995 -> 0.98 (in extreme fear the bounce starts below the average;
+// 0.995 filtered out the turn itself), and exposure caps 30/55/85 ->
+// 55/75/95 (a cap is a ceiling, not a target: it only binds when several
+// confirmed bounces line up at once, which is exactly the squeeze case;
+// average exposure stays low because setups are scarce). A trend-chasing
+// sleeve was tested and rejected: it hurt every synthetic regime.
+const DIP_MIN = 0.085; // at least 8.5% below the trailing 24h peak
 const DIP_MAX = 0.35; // deeper than 35% is a collapse, not a dip
 const BOUNCE_MIN = 0.003; // close at least 0.3% off the recent low, last bar up
 const MOM6_MIN = -0.02; // 6h momentum no worse than -2% (falling knife filter)
-const SMA12_FLOOR = 0.995; // close above 99.5% of the 12h simple average
+const SMA12_FLOOR = 0.98; // close above 98% of the 12h simple average
 const SLICE = 0.235; // target slice: 23.5% of equity, under the 25% weight cap
 const MAX_POSITIONS = 4;
-const CAP_SHALLOW = 0.30; // total exposure caps by broad-dip depth (regime)
-const CAP_MID = 0.55;
-const CAP_DEEP = 0.85;
+const CAP_SHALLOW = 0.55; // total exposure caps by broad-dip depth (regime)
+const CAP_MID = 0.75;
+const CAP_DEEP = 0.95;
 const TAKE_PROFIT = 0.08;
 const STOP_LOSS = -0.03;
 const TRAIL_ARM = 0.03; // trailing stop arms after +3%
@@ -234,7 +245,9 @@ await runBars({
 
     // ---- guardrail probe: a quiet tape must still reach 8 trades. Small,
     // short-lived SOL probe only when setups have not produced enough orders
-    // and SOL is not in freefall (6h momentum better than -3%).
+    // and SOL is not in freefall (6h momentum better than -3%, relaxed to
+    // -8% late in the window: missing the guardrail ranks below everyone,
+    // a 6% probe stopped at -1.5% costs at most ~0.1% of equity).
     if (ordersSent < 8 && seq >= PROBE_AFTER_SEQ && heldCount < MAX_POSITIONS) {
       const t = tracks.get('SOL');
       if (
@@ -245,7 +258,8 @@ await runBars({
         const closes = t.closes;
         const mom6 = closes[closes.length - 1]! / closes[closes.length - 7]! - 1;
         const notional = Math.min(PROBE_SLICE * equity, (cash - spent) * 0.98);
-        if (mom6 > -0.03 && notional >= 50) {
+        const mom6Floor = seq >= 54 ? -0.08 : -0.03;
+        if (mom6 > mom6Floor && notional >= 50) {
           orders.push({
             side: 'buy', symbol: 'SOL',
             notional_quote_units: BigInt(Math.floor(notional * 1e6)),
